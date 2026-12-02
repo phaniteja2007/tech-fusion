@@ -1,0 +1,177 @@
+-+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Real-Time Crop Advisory</title>
+<style>
+:root{--green:#1f6f43;--light:#f3f7f4;--card:#fff;--text:#18321f;--muted:#667}
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;margin:0;background:var(--light);color:var(--text)}
+header{padding:22px 5%;background:var(--green);color:#fff}
+header h1{margin:0 0 8px;font-size:30px}
+main{max-width:1150px;margin:20px auto;padding:0 15px}
+.toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
+select,button{padding:11px 14px;border-radius:8px;border:1px solid #cdd8cf;background:#fff;font-size:15px}
+button{background:var(--green);color:#fff;border:0;cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:15px}
+.card{background:var(--card);padding:20px;border-radius:14px;box-shadow:0 2px 10px #0001}
+.value{font-size:30px;font-weight:bold;margin-top:10px}
+.label{color:#58655d}
+.status{padding:12px;border-radius:8px;background:#eaf4ec;margin:9px 0}
+.alert{padding:13px;border-radius:9px;background:#fff4d6;border-left:5px solid #d99a00}
+#time{font-size:13px;color:var(--muted)}
+canvas{width:100%;height:270px;border:1px solid #edf0ed;border-radius:10px}
+.zones{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.zone{border:1px solid #e2e9e3;border-radius:10px;padding:15px}
+.zone strong{font-size:18px}
+.badge{display:inline-block;padding:5px 9px;border-radius:20px;background:#eaf4ec;margin-top:8px;font-size:13px}
+.footer{font-size:13px;color:#667;margin:18px 0 30px}
+</style>
+</head>
+<body>
+<header>
+<h1>🌱 Real-Time Crop Advisory System</h1>
+<div>IoT Field Monitoring • Rule Engine • ML Yield Estimate • Field Zones</div>
+</header>
+
+<main>
+<div class="toolbar">
+<label for="crop"><b>Crop:</b></label>
+<select id="crop">
+<option>Rice</option><option>Groundnut</option><option>Cotton</option><option>Maize</option>
+</select>
+<button onclick="saveCrop()">Apply Crop</button>
+<span id="cropMsg"></span>
+</div>
+
+<p id="time">Connecting...</p>
+
+<div class="grid">
+<div class="card"><div class="label">Soil Moisture</div><div class="value" id="moisture">--</div></div>
+<div class="card"><div class="label">Temperature</div><div class="value" id="temp">--</div></div>
+<div class="card"><div class="label">Humidity</div><div class="value" id="humidity">--</div></div>
+<div class="card"><div class="label">Rainfall</div><div class="value" id="rain">--</div></div>
+</div>
+
+<br>
+<div class="card">
+<h2>Advisory</h2>
+<div class="status"><b>Irrigation:</b> <span id="irrigation">--</span></div>
+<div class="status"><b>Fertilizer:</b> <span id="fertilizer">--</span></div>
+<div class="status"><b>Estimated Yield:</b> <span id="yield">--</span> tons/hectare</div>
+<div class="alert"><b>Alert:</b> <span id="alert">--</span></div>
+</div>
+
+<br>
+<div class="card">
+<h2>📈 Live Sensor History</h2>
+<canvas id="chart" width="1050" height="270"></canvas>
+<p class="footer">Last 30 sensor readings stored in <code>data/sensor_log.csv</code>.</p>
+</div>
+
+<br>
+<div class="card">
+<h2>🗺️ Field Zone Graph</h2>
+<div class="zones" id="zones"></div>
+<p class="footer">Zone relationships: Zone → Soil Type → Crop Suitability (ADSA/BFS concept).</p>
+</div>
+
+<br>
+<div class="card">
+<h2>System</h2>
+<p>Data source: ESP32 / Sensor Simulator</p>
+<p>Dashboard refresh: every 2 seconds</p>
+<p>Backend: Java HTTP API • Prediction: Python regression prototype • Storage: CSV history</p>
+</div>
+</main>
+
+<script>
+let historyData=[];
+
+async function update(){
+  try{
+    const s=await fetch('/api/status').then(r=>r.json());
+    document.getElementById('moisture').textContent=s.soilMoisture.toFixed(1)+' %';
+    document.getElementById('temp').textContent=s.temperature.toFixed(1)+' °C';
+    document.getElementById('humidity').textContent=s.humidity.toFixed(1)+' %';
+    document.getElementById('rain').textContent=s.rainfall.toFixed(1)+' mm';
+    document.getElementById('time').textContent='Last sensor update: '+s.timestamp+' | Crop: '+s.crop;
+
+    const a=await fetch('/api/advice').then(r=>r.json());
+    document.getElementById('irrigation').textContent=a.irrigation;
+    document.getElementById('fertilizer').textContent=a.fertilizer;
+    document.getElementById('yield').textContent=a.yield;
+    document.getElementById('alert').textContent=a.alert;
+
+    const h=await fetch('/api/history').then(r=>r.json());
+    historyData=h;
+    drawChart(h);
+
+    const z=await fetch('/api/zones').then(r=>r.json());
+    document.getElementById('zones').innerHTML=z.map(x =>
+      `<div class="zone"><strong>${x.zone}</strong><br>Soil: ${x.soil}<br>Crop: ${x.crop}<br><span class="badge">${x.status}</span></div>`
+    ).join('');
+  }catch(e){
+    document.getElementById('time').textContent='Waiting for live sensor data...';
+  }
+}
+
+async function saveCrop(){
+  const crop=document.getElementById('crop').value;
+  const res=await fetch('/api/crop',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({crop})
+  });
+  const data=await res.json();
+  document.getElementById('cropMsg').textContent=res.ok ? '✓ '+data.crop+' selected' : 'Error';
+  setTimeout(()=>document.getElementById('cropMsg').textContent='',2000);
+}
+
+function drawChart(data){
+  const c=document.getElementById('chart');
+  const ctx=c.getContext('2d');
+  const w=c.width,h=c.height;
+  ctx.clearRect(0,0,w,h);
+  ctx.font='12px Arial';
+  ctx.strokeStyle='#d8e1da';
+  ctx.fillStyle='#58655d';
+
+  for(let i=0;i<=4;i++){
+    const y=25+i*(h-55)/4;
+    ctx.beginPath();ctx.moveTo(45,y);ctx.lineTo(w-15,y);ctx.stroke();
+    ctx.fillText(String(100-i*25),8,y+4);
+  }
+
+  if(data.length<2){
+    ctx.fillText('Waiting for at least two sensor readings...',60,100);
+    return;
+  }
+
+  const plotW=w-70, plotH=h-55;
+  const x=i=>45+i*(plotW/(data.length-1));
+  const y=v=>20+(100-Math.max(0,Math.min(100,v)))*plotH/100;
+
+  function line(key,label,offset){
+    ctx.beginPath();
+    data.forEach((d,i)=>{const xx=x(i),yy=y(Number(d[key]));if(i===0)ctx.moveTo(xx,yy);else ctx.lineTo(xx,yy)});
+    ctx.strokeStyle='#1f6f43';ctx.lineWidth=2;ctx.stroke();
+  }
+  line('moisture','Moisture',0);
+  ctx.fillStyle='#1f6f43';ctx.fillText('Soil moisture (%)',55,15);
+  ctx.fillStyle='#58655d';ctx.fillText('Latest readings →',w-130,h-12);
+}
+
+async function init(){
+  try{
+    const c=await fetch('/api/crop').then(r=>r.json());
+    document.getElementById('crop').value=c.crop;
+  }catch(e){}
+  update();
+  setInterval(update,2000);
+}
+init();
+</script>
+</body>
+</html>
